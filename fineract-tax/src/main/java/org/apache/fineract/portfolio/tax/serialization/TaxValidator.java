@@ -418,7 +418,11 @@ public class TaxValidator {
     private void validateGroupTotal(final Set<TaxGroupMappings> taxMappings, final DataValidatorBuilder baseDataValidator,
             final String paramenter) {
         for (TaxGroupMappings groupMappingsOne : taxMappings) {
-            Collection<LocalDate> dates = groupMappingsOne.getTaxComponent().allStartDates();
+            final Collection<LocalDate> dates = new ArrayList<>(groupMappingsOne.getTaxComponent().allStartDates());
+            if (groupMappingsOne.startDate() != null) {
+                // the total can also go up on the day a mapping starts, not only when a component rate starts
+                dates.add(groupMappingsOne.startDate());
+            }
             for (LocalDate date : dates) {
                 LocalDate applicableDate = date.plusDays(1);
                 BigDecimal total = BigDecimal.ZERO;

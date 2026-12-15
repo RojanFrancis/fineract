@@ -28,6 +28,7 @@ import com.google.gson.JsonParser;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import org.apache.fineract.accounting.glaccount.domain.GLAccount;
@@ -39,6 +40,8 @@ import org.apache.fineract.infrastructure.core.exception.PlatformApiDataValidati
 import org.apache.fineract.infrastructure.core.serialization.FromJsonHelper;
 import org.apache.fineract.infrastructure.core.service.ThreadLocalContextUtil;
 import org.apache.fineract.portfolio.tax.domain.TaxComponent;
+import org.apache.fineract.portfolio.tax.domain.TaxGroup;
+import org.apache.fineract.portfolio.tax.domain.TaxGroupMappings;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -192,8 +195,57 @@ class TaxValidatorTest {
                 """));
     }
 
+    @Test
+    void groupRejectsComponentsThatExceedTheTotalOnlyOnceALaterMappingStarts() {
+        final TaxGroup taxGroup = group(mapping(component(LocalDate.of(2024, 1, 1), 60), LocalDate.of(2024, 1, 1), null),
+                mapping(component(LocalDate.of(2024, 1, 1), 60), LocalDate.of(2024, 6, 1), null));
+
+        final PlatformApiDataValidationException rejection = assertThrows(PlatformApiDataValidationException.class,
+                () -> validator.validateTaxGroup(taxGroup));
+
+        assertThat(codesOf(rejection)).containsExactly("validation.msg.tax.group.total.percentage.is.greater.than.max");
+    }
+
+    @Test
+    void groupAcceptsComponentsWhoseMappingsDoNotOverlapInTime() {
+        final TaxGroup taxGroup = group(
+                mapping(component(LocalDate.of(2024, 1, 1), 60), LocalDate.of(2024, 1, 1), LocalDate.of(2024, 5, 31)),
+                mapping(component(LocalDate.of(2024, 1, 1), 60), LocalDate.of(2024, 6, 1), null));
+
+        assertDoesNotThrow(() -> validator.validateTaxGroup(taxGroup));
+    }
+
+    @Test
+    void componentUpdateRejectsAGroupTotalReachedOnlyOnceALaterMappingStarts() {
+        final TaxComponent first = component(LocalDate.of(2024, 1, 1), 60);
+        final TaxComponent second = component(LocalDate.of(2024, 1, 1), 60);
+        final TaxGroupMappings firstMapping = mapping(first, LocalDate.of(2024, 1, 1), null);
+        final TaxGroupMappings secondMapping = mapping(second, LocalDate.of(2024, 6, 1), null);
+        group(firstMapping, secondMapping);
+        first.getTaxGroupMappings().add(firstMapping);
+        first.getTaxGroupMappings().add(secondMapping);
+
+        final PlatformApiDataValidationException rejection = assertThrows(PlatformApiDataValidationException.class,
+                () -> validator.validateTaxComponentForUpdate(first));
+
+        assertThat(codesOf(rejection)).containsExactly("validation.msg.tax.component.group.total.percentage.is.greater.than.max");
+    }
+
     private TaxComponent component(final LocalDate startDate) {
         return TaxComponent.createTaxComponent("VAT", BigDecimal.valueOf(5), null, null, GLAccountType.LIABILITY, creditAccount, startDate);
+    }
+
+    private TaxComponent component(final LocalDate startDate, final int percentage) {
+        return TaxComponent.createTaxComponent("VAT", BigDecimal.valueOf(percentage), null, null, GLAccountType.LIABILITY, creditAccount,
+                startDate);
+    }
+
+    private static TaxGroupMappings mapping(final TaxComponent taxComponent, final LocalDate startDate, final LocalDate endDate) {
+        return TaxGroupMappings.createTaxGroupMappings(null, taxComponent, startDate, endDate);
+    }
+
+    private static TaxGroup group(final TaxGroupMappings... mappings) {
+        return TaxGroup.createTaxGroup("GST", new LinkedHashSet<>(List.of(mappings)));
     }
 
     private List<String> rejectionCodes(final TaxComponent taxComponent, final String json, final boolean linked) {
